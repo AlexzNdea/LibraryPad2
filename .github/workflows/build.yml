@@ -1,3 +1,4 @@
+
 name: Build AppLibrary
 on: [push, workflow_dispatch]
 
@@ -30,7 +31,7 @@ jobs:
           cat > control <<'EOF'
           Package: com.example.applibrary
           Name: AppLibrary
-          Version: 0.2.0
+          Version: 0.3.1
           Architecture: iphoneos-arm
           Description: Categorized app list for iOS 12
           Maintainer: me
@@ -117,10 +118,11 @@ jobs:
           - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)p { self.onPick(self.apps[p.row]); }
           @end
 
-          @interface ALGrid : UIViewController <UICollectionViewDataSource, UICollectionViewDelegateFlowLayout>
+          @interface ALGrid : UIViewController <UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UISearchBarDelegate>
           @property (nonatomic, strong) NSMutableDictionary *groups;
           @property (nonatomic, strong) NSArray *names;
           @property (nonatomic, strong) UICollectionView *grid;
+          @property (nonatomic, strong) ALList *results;
           @property (nonatomic, copy) void (^onClose)(void);
           @end
           @implementation ALGrid
@@ -152,8 +154,38 @@ jobs:
               [done setTitle:@"Done" forState:UIControlStateNormal];
               [done addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
               [self.view addSubview:done];
+              UISearchBar *bar = [[UISearchBar alloc] initWithFrame:CGRectMake((self.view.bounds.size.width - 340) / 2, 30, 340, 44)];
+              bar.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin;
+              bar.searchBarStyle = UISearchBarStyleMinimal;
+              bar.barStyle = UIBarStyleBlack;
+              bar.placeholder = @"App Library";
+              bar.delegate = self;
+              [self.view addSubview:bar];
+              self.results = [ALList new];
+              __weak ALGrid *weakSelf = self;
+              self.results.onPick = ^(LSApplicationProxy *app) { [weakSelf close]; ALOpen(app); };
+              [self addChildViewController:self.results];
+              CGRect r = self.view.bounds;
+              r.origin.y = 90;
+              r.size.height -= 90;
+              self.results.view.frame = r;
+              self.results.view.autoresizingMask = blur.autoresizingMask;
+              self.results.view.hidden = YES;
+              [self.view addSubview:self.results.view];
           }
           - (void)close { if (self.onClose) self.onClose(); }
+          - (void)searchBar:(UISearchBar *)bar textDidChange:(NSString *)text {
+              NSMutableArray *found = [NSMutableArray array];
+              for (NSArray *apps in self.groups.allValues) {
+                  for (LSApplicationProxy *app in apps) {
+                      if ([app.localizedName localizedCaseInsensitiveContainsString:text]) [found addObject:app];
+                  }
+              }
+              self.results.apps = found;
+              [self.results.tableView reloadData];
+              self.results.view.hidden = text.length == 0;
+              self.grid.hidden = text.length > 0;
+          }
           - (void)viewWillLayoutSubviews { [super viewWillLayoutSubviews]; [self.grid.collectionViewLayout invalidateLayout]; }
           - (CGFloat)side { return floor(MIN(150, self.view.bounds.size.width / 5.5)); }
           - (CGSize)collectionView:(UICollectionView *)c layout:(UICollectionViewLayout *)l sizeForItemAtIndexPath:(NSIndexPath *)p {
@@ -161,7 +193,7 @@ jobs:
           }
           - (UIEdgeInsets)collectionView:(UICollectionView *)c layout:(UICollectionViewLayout *)l insetForSectionAtIndex:(NSInteger)s {
               CGFloat gap = floor((self.view.bounds.size.width - 4 * [self side]) / 5) - 1;
-              return UIEdgeInsetsMake(90, gap, 40, gap);
+              return UIEdgeInsetsMake(100, gap, 40, gap);
           }
           - (NSInteger)collectionView:(UICollectionView *)c numberOfItemsInSection:(NSInteger)s { return self.names.count; }
           - (UIButton *)iconFor:(LSApplicationProxy *)app frame:(CGRect)f {
@@ -230,21 +262,14 @@ jobs:
           @end
 
           @interface ALRoot : UIViewController
+          - (void)open;
           @end
           @implementation ALRoot
           - (void)viewDidLoad {
               [super viewDidLoad];
-              UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
-              b.frame = CGRectMake(12, self.view.bounds.size.height / 2, 52, 52);
-              b.autoresizingMask = UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
-              b.backgroundColor = [UIColor colorWithWhite:0 alpha:0.5];
-              b.tintColor = [UIColor whiteColor];
-              b.layer.cornerRadius = 26;
-              [b setTitle:@"AL" forState:UIControlStateNormal];
-              [b addTarget:self action:@selector(open) forControlEvents:UIControlEventTouchUpInside];
-              [self.view addSubview:b];
           }
           - (void)open {
+              if (self.presentedViewController) return;
               if ([[NSClassFromString(@"SBLockScreenManager") sharedInstance] isUILocked]) return;
               ALGrid *grid = [ALGrid new];
               __weak ALRoot *weakSelf = self;
@@ -255,6 +280,63 @@ jobs:
           @end
 
           static ALWindow *alWindow;
+
+          %hook SBFolderView
+          - (void)scrollViewDidEndDragging:(UIScrollView *)sv willDecelerate:(BOOL)decelerate {
+              %orig;
+              if (![(id)self isKindOfClass:NSClassFromString(@"SBRootFolderView")]) return;
+              CGFloat last = MAX(0, sv.contentSize.width - sv.bounds.size.width);
+              if (sv.contentOffset.x > last + 60) [(ALRoot *)alWindow.rootViewController open];
+          }
+          %end
+
+          @interface SBFloatingDockView : UIView
+          @end
+
+          static const NSInteger ALTag = 7741;
+
+          %hook SBFloatingDockView
+          - (void)layoutSubviews {
+              %orig;
+              UIButton *b = (UIButton *)[self viewWithTag:ALTag];
+              if (!b) {
+                  b = [UIButton buttonWithType:UIButtonTypeCustom];
+                  b.tag = ALTag;
+                  b.backgroundColor = [UIColor colorWithWhite:1 alpha:0.3];
+                  NSArray *ids = @[@"com.apple.Preferences", @"com.apple.AppStore", @"com.apple.mobilesafari", @"com.apple.mobileslideshow"];
+                  for (int i = 0; i < 4; i++) {
+                      UIImageView *v = [[UIImageView alloc] initWithImage:[UIImage _applicationIconImageForBundleIdentifier:ids[i]
+                          format:2 scale:[UIScreen mainScreen].scale]];
+                      v.tag = i + 1;
+                      [b addSubview:v];
+                  }
+                  [b addTarget:self action:@selector(al_open) forControlEvents:UIControlEventTouchUpInside];
+                  [self addSubview:b];
+              }
+              UIView *platter = nil;
+              for (UIView *v in self.subviews) {
+                  if ([NSStringFromClass([v class]) containsString:@"Platter"]) platter = v;
+              }
+              CGRect p = platter ? platter.frame : self.bounds;
+              CGFloat side = MIN(60, p.size.height * 0.7);
+              CGFloat x = MIN(CGRectGetMaxX(p) + 8, self.bounds.size.width - side - 4);
+              b.frame = CGRectMake(x, CGRectGetMidY(p) - side / 2, side, side);
+              b.layer.cornerRadius = side * 0.22;
+              for (int i = 0; i < 4; i++) {
+                  [b viewWithTag:i + 1].frame = CGRectMake(side * (0.1 + (i % 2) * 0.43), side * (0.1 + (i / 2) * 0.43), side * 0.37, side * 0.37);
+              }
+              [self bringSubviewToFront:b];
+          }
+          - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+              UIView *b = [self viewWithTag:ALTag];
+              if (b && CGRectContainsPoint(b.frame, point)) return b;
+              return %orig;
+          }
+          %new
+          - (void)al_open {
+              [(ALRoot *)alWindow.rootViewController open];
+          }
+          %end
 
           %hook SpringBoard
           - (void)applicationDidFinishLaunching:(id)application {
