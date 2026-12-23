@@ -1,4 +1,3 @@
-
 name: Build AppLibrary
 on:
   push:
@@ -373,4 +372,76 @@ jobs:
               if (!b) {
                   b = [UIButton buttonWithType:UIButtonTypeCustom];
                   b.tag = ALTag;
-                  b.backgroundColor = [UIColor colorWithWhite:1 alpha:0
+                  b.backgroundColor = [UIColor colorWithWhite:1 alpha:0.3];
+                  NSArray *ids = @[@"com.apple.Preferences", @"com.apple.AppStore", @"com.apple.mobilesafari", @"com.apple.mobileslideshow"];
+                  for (int i = 0; i < 4; i++) {
+                      UIImageView *v = [[UIImageView alloc] initWithImage:[UIImage _applicationIconImageForBundleIdentifier:ids[i]
+                          format:2 scale:[UIScreen mainScreen].scale]];
+                      v.tag = i + 1;
+                      [b addSubview:v];
+                  }
+                  [b addTarget:self action:@selector(al_open) forControlEvents:UIControlEventTouchUpInside];
+                  [self addSubview:b];
+              }
+              UIView *platter = nil;
+              for (UIView *v in self.subviews) {
+                  if ([NSStringFromClass([v class]) containsString:@"Platter"]) platter = v;
+              }
+              CGRect p = platter ? platter.frame : self.bounds;
+              CGFloat side = MIN(60, p.size.height * 0.7);
+              CGFloat x = MIN(CGRectGetMaxX(p) + 8, self.bounds.size.width - side - 4);
+              b.frame = CGRectMake(x, CGRectGetMidY(p) - side / 2, side, side);
+              b.layer.cornerRadius = side * 0.22;
+              for (int i = 0; i < 4; i++) {
+                  [b viewWithTag:i + 1].frame = CGRectMake(side * (0.1 + (i % 2) * 0.43), side * (0.1 + (i / 2) * 0.43), side * 0.37, side * 0.37);
+              }
+              [self bringSubviewToFront:b];
+          }
+          - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+              UIView *b = [self viewWithTag:ALTag];
+              if (b && CGRectContainsPoint(b.frame, point)) return b;
+              return %orig;
+          }
+          %new
+          - (void)al_open {
+              [(ALRoot *)alWindow.rootViewController open];
+          }
+          %end
+
+          %hook SpringBoard
+          - (void)applicationDidFinishLaunching:(id)application {
+              %orig;
+              alWindow = [[ALWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+              alWindow.windowLevel = UIWindowLevelStatusBar + 1;
+              alWindow.rootViewController = [ALRoot new];
+              alWindow.hidden = NO;
+          }
+          %end
+          EOF
+
+      - name: Build
+        run: |
+          export THEOS="$HOME/theos"
+          cd tweak
+          gmake package FINALPACKAGE=1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AppLibrary-deb
+          path: tweak/packages/*.deb
+
+      - name: Make Sileo repo
+        run: |
+          mkdir -p repo/debs
+          cp tweak/packages/*.deb repo/debs/
+          cd repo
+          dpkg-scanpackages -m debs /dev/null > Packages
+          gzip -9kf Packages
+          printf '%s\n' 'Origin: LibraryPad' 'Label: LibraryPad' 'Suite: stable' 'Codename: ios' 'Architectures: iphoneos-arm' 'Components: main' 'Description: My tweaks' > Release
+          touch .nojekyll
+
+      - name: Publish
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: repo
