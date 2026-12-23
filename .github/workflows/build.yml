@@ -1,6 +1,11 @@
-
 name: Build AppLibrary
-on: [push, workflow_dispatch]
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -31,7 +36,7 @@ jobs:
           cat > control <<'EOF'
           Package: com.example.applibrary
           Name: AppLibrary
-          Version: 0.3.1
+          Version: 0.4.2
           Architecture: iphoneos-arm
           Description: Categorized app list for iOS 12
           Maintainer: me
@@ -46,6 +51,7 @@ jobs:
 
           cat > Tweak.x <<'EOF'
           #import <UIKit/UIKit.h>
+          #import <notify.h>
 
           @interface LSApplicationProxy : NSObject
           @property (readonly) NSString *applicationIdentifier;
@@ -123,6 +129,8 @@ jobs:
           @property (nonatomic, strong) NSArray *names;
           @property (nonatomic, strong) UICollectionView *grid;
           @property (nonatomic, strong) ALList *results;
+          @property (nonatomic, strong) UIView *folder;
+          @property (nonatomic) CGPoint origin;
           @property (nonatomic, copy) void (^onClose)(void);
           @end
           @implementation ALGrid
@@ -173,7 +181,32 @@ jobs:
               self.results.view.hidden = YES;
               [self.view addSubview:self.results.view];
           }
-          - (void)close { if (self.onClose) self.onClose(); }
+          - (void)viewWillAppear:(BOOL)animated {
+              [super viewWillAppear:animated];
+              self.view.transform = CGAffineTransformMakeTranslation(self.view.bounds.size.width, 0);
+          }
+          - (void)viewDidAppear:(BOOL)animated {
+              [super viewDidAppear:animated];
+              [UIView animateWithDuration:0.45 delay:0 usingSpringWithDamping:0.9 initialSpringVelocity:0
+                  options:UIViewAnimationOptionAllowUserInteraction animations:^{ self.view.transform = CGAffineTransformIdentity; } completion:nil];
+          }
+          - (void)close {
+              [UIView animateWithDuration:0.25 animations:^{
+                  self.view.transform = CGAffineTransformMakeTranslation(self.view.bounds.size.width, 0);
+              } completion:^(BOOL done) { if (self.onClose) self.onClose(); }];
+          }
+          - (CGAffineTransform)shrunk {
+              CGPoint c = CGPointMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds));
+              return CGAffineTransformScale(CGAffineTransformMakeTranslation(self.origin.x - c.x, self.origin.y - c.y), 0.15, 0.15);
+          }
+          - (void)closeFolder {
+              UIView *f = self.folder;
+              [UIView animateWithDuration:0.25 animations:^{
+                  f.transform = [self shrunk];
+                  f.alpha = 0;
+                  self.grid.alpha = 1;
+              } completion:^(BOOL done) { [f removeFromSuperview]; }];
+          }
           - (void)searchBar:(UISearchBar *)bar textDidChange:(NSString *)text {
               NSMutableArray *found = [NSMutableArray array];
               for (NSArray *apps in self.groups.allValues) {
@@ -241,14 +274,46 @@ jobs:
               [[NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace] openApplicationWithBundleID:b.accessibilityIdentifier];
           }
           - (void)collectionView:(UICollectionView *)c didSelectItemAtIndexPath:(NSIndexPath *)p {
-              ALList *list = [ALList new];
-              list.title = self.names[p.item];
-              list.apps = self.groups[list.title];
-              __weak ALGrid *weakSelf = self;
-              list.onPick = ^(LSApplicationProxy *app) { [weakSelf close]; ALOpen(app); };
-              UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:list];
-              nav.modalPresentationStyle = UIModalPresentationFormSheet;
-              [self presentViewController:nav animated:YES completion:nil];
+              UICollectionViewCell *cell = [c cellForItemAtIndexPath:p];
+              self.origin = [c convertPoint:cell.center toView:self.view];
+              NSString *name = self.names[p.item];
+              NSArray *apps = self.groups[name];
+              CGFloat w = self.view.bounds.size.width, h = self.view.bounds.size.height;
+              UIScrollView *f = [[UIScrollView alloc] initWithFrame:self.view.bounds];
+              f.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+              f.alwaysBounceVertical = YES;
+              [f addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(closeFolder)]];
+              UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(0, 90, w, 40)];
+              title.text = name;
+              title.textColor = [UIColor whiteColor];
+              title.textAlignment = NSTextAlignmentCenter;
+              title.font = [UIFont boldSystemFontOfSize:28];
+              [f addSubview:title];
+              NSInteger cols = 5;
+              CGFloat cell_w = floor(w / (cols + 1));
+              for (NSUInteger i = 0; i < apps.count; i++) {
+                  CGFloat x = cell_w / 2 + (i % cols) * cell_w, y = 160 + (i / cols) * 120;
+                  UIButton *b = [self iconFor:apps[i] frame:CGRectMake(x + (cell_w - 76) / 2, y, 76, 76)];
+                  b.accessibilityIdentifier = [apps[i] applicationIdentifier];
+                  [b addTarget:self action:@selector(tapped:) forControlEvents:UIControlEventTouchUpInside];
+                  [f addSubview:b];
+                  UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(x, y + 82, cell_w, 18)];
+                  l.text = [apps[i] localizedName];
+                  l.textColor = [UIColor whiteColor];
+                  l.textAlignment = NSTextAlignmentCenter;
+                  l.font = [UIFont systemFontOfSize:13];
+                  [f addSubview:l];
+              }
+              f.contentSize = CGSizeMake(w, MAX(h, 180 + ((apps.count + cols - 1) / cols) * 120));
+              self.folder = f;
+              [self.view addSubview:f];
+              f.transform = [self shrunk];
+              f.alpha = 0;
+              [UIView animateWithDuration:0.4 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:0 options:0 animations:^{
+                  f.transform = CGAffineTransformIdentity;
+                  f.alpha = 1;
+                  self.grid.alpha = 0;
+              } completion:nil];
           }
           @end
 
@@ -267,15 +332,20 @@ jobs:
           @implementation ALRoot
           - (void)viewDidLoad {
               [super viewDidLoad];
+              __weak ALRoot *weakSelf = self;
+              static int lockToken;
+              notify_register_dispatch("com.apple.springboard.lockcomplete", &lockToken, dispatch_get_main_queue(), ^(int t) {
+                  if (weakSelf.presentedViewController) [weakSelf dismissViewControllerAnimated:NO completion:nil];
+              });
           }
           - (void)open {
               if (self.presentedViewController) return;
               if ([[NSClassFromString(@"SBLockScreenManager") sharedInstance] isUILocked]) return;
               ALGrid *grid = [ALGrid new];
               __weak ALRoot *weakSelf = self;
-              grid.onClose = ^{ [weakSelf dismissViewControllerAnimated:YES completion:nil]; };
+              grid.onClose = ^{ [weakSelf dismissViewControllerAnimated:NO completion:nil]; };
               grid.modalPresentationStyle = UIModalPresentationOverFullScreen;
-              [self presentViewController:grid animated:YES completion:nil];
+              [self presentViewController:grid animated:NO completion:nil];
           }
           @end
 
@@ -302,60 +372,4 @@ jobs:
               if (!b) {
                   b = [UIButton buttonWithType:UIButtonTypeCustom];
                   b.tag = ALTag;
-                  b.backgroundColor = [UIColor colorWithWhite:1 alpha:0.3];
-                  NSArray *ids = @[@"com.apple.Preferences", @"com.apple.AppStore", @"com.apple.mobilesafari", @"com.apple.mobileslideshow"];
-                  for (int i = 0; i < 4; i++) {
-                      UIImageView *v = [[UIImageView alloc] initWithImage:[UIImage _applicationIconImageForBundleIdentifier:ids[i]
-                          format:2 scale:[UIScreen mainScreen].scale]];
-                      v.tag = i + 1;
-                      [b addSubview:v];
-                  }
-                  [b addTarget:self action:@selector(al_open) forControlEvents:UIControlEventTouchUpInside];
-                  [self addSubview:b];
-              }
-              UIView *platter = nil;
-              for (UIView *v in self.subviews) {
-                  if ([NSStringFromClass([v class]) containsString:@"Platter"]) platter = v;
-              }
-              CGRect p = platter ? platter.frame : self.bounds;
-              CGFloat side = MIN(60, p.size.height * 0.7);
-              CGFloat x = MIN(CGRectGetMaxX(p) + 8, self.bounds.size.width - side - 4);
-              b.frame = CGRectMake(x, CGRectGetMidY(p) - side / 2, side, side);
-              b.layer.cornerRadius = side * 0.22;
-              for (int i = 0; i < 4; i++) {
-                  [b viewWithTag:i + 1].frame = CGRectMake(side * (0.1 + (i % 2) * 0.43), side * (0.1 + (i / 2) * 0.43), side * 0.37, side * 0.37);
-              }
-              [self bringSubviewToFront:b];
-          }
-          - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-              UIView *b = [self viewWithTag:ALTag];
-              if (b && CGRectContainsPoint(b.frame, point)) return b;
-              return %orig;
-          }
-          %new
-          - (void)al_open {
-              [(ALRoot *)alWindow.rootViewController open];
-          }
-          %end
-
-          %hook SpringBoard
-          - (void)applicationDidFinishLaunching:(id)application {
-              %orig;
-              alWindow = [[ALWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
-              alWindow.windowLevel = UIWindowLevelStatusBar + 1;
-              alWindow.rootViewController = [ALRoot new];
-              alWindow.hidden = NO;
-          }
-          %end
-          EOF
-
-      - name: Build
-        run: |
-          export THEOS="$HOME/theos"
-          cd tweak
-          gmake package FINALPACKAGE=1
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: AppLibrary-deb
-          path: tweak/packages/*.deb
+                  b.backgroundColor = [UIColor colorWithWhite:1 alpha:0
