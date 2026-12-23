@@ -1,0 +1,7 @@
+Origin: LibraryPad
+Label: LibraryPad
+Suite: stable
+Codename: ios
+Architectures: iphoneos-arm
+Components: main
+Description: My tweaks
