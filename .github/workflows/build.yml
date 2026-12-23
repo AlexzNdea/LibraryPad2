@@ -1,0 +1,185 @@
+name: Build AppLibrary
+on: [push, workflow_dispatch]
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Install tools
+        run: |
+          brew install ldid make dpkg
+          git clone --recursive --depth=1 https://github.com/theos/theos.git "$HOME/theos"
+          git clone --depth=1 https://github.com/theos/sdks.git /tmp/sdks
+          cp -R /tmp/sdks/iPhoneOS14.5.sdk "$HOME/theos/sdks/"
+
+      - name: Write source
+        run: |
+          mkdir tweak && cd tweak
+
+          cat > Makefile <<'EOF'
+          TARGET = iphone:clang:14.5:12.0
+          ARCHS = arm64
+          include $(THEOS)/makefiles/common.mk
+          TWEAK_NAME = AppLibrary
+          AppLibrary_FILES = Tweak.x
+          AppLibrary_CFLAGS = -fobjc-arc -Wno-deprecated-declarations
+          AppLibrary_FRAMEWORKS = UIKit
+          include $(THEOS_MAKE_PATH)/tweak.mk
+          EOF
+
+          cat > control <<'EOF'
+          Package: com.example.applibrary
+          Name: AppLibrary
+          Version: 0.1.0
+          Architecture: iphoneos-arm
+          Description: Categorized app list for iOS 12
+          Maintainer: me
+          Author: me
+          Section: Tweaks
+          Depends: mobilesubstrate, firmware (>= 12.0)
+          EOF
+
+          cat > AppLibrary.plist <<'EOF'
+          { Filter = { Bundles = ( "com.apple.springboard" ); }; }
+          EOF
+
+          cat > Tweak.x <<'EOF'
+          #import <UIKit/UIKit.h>
+
+          @interface LSApplicationProxy : NSObject
+          @property (readonly) NSString *applicationIdentifier;
+          - (NSString *)localizedName;
+          @end
+
+          @interface LSApplicationWorkspace : NSObject
+          + (id)defaultWorkspace;
+          - (NSArray *)allInstalledApplications;
+          - (BOOL)openApplicationWithBundleID:(NSString *)bundleID;
+          @end
+
+          @interface SBLockScreenManager : NSObject
+          + (id)sharedInstance;
+          - (BOOL)isUILocked;
+          @end
+
+          @interface UIImage (Private)
+          + (UIImage *)_applicationIconImageForBundleIdentifier:(NSString *)b format:(int)f scale:(CGFloat)s;
+          @end
+
+          static id ALValue(id obj, NSString *key) {
+              @try { return [obj valueForKey:key]; }
+              @catch (NSException *e) { return nil; }
+          }
+
+          @interface ALList : UITableViewController
+          @property (nonatomic, strong) NSDictionary *groups;
+          @property (nonatomic, strong) NSArray *names;
+          @property (nonatomic, copy) void (^onClose)(void);
+          @end
+
+          @implementation ALList
+          - (void)viewDidLoad {
+              [super viewDidLoad];
+              self.title = @"App Library";
+              self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
+                  initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(close)];
+              NSMutableDictionary *groups = [NSMutableDictionary dictionary];
+              LSApplicationWorkspace *ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
+              for (LSApplicationProxy *app in [ws allInstalledApplications]) {
+                  NSArray *tags = ALValue(app, @"appTags");
+                  if ([tags containsObject:@"hidden"] || !app.localizedName) continue;
+                  NSString *genre = ALValue(app, @"genre");
+                  if (!genre.length) {
+                      genre = [app.applicationIdentifier hasPrefix:@"com.apple."] ? @"Apple" : @"Other";
+                  }
+                  if (!groups[genre]) groups[genre] = [NSMutableArray array];
+                  [groups[genre] addObject:app];
+              }
+              for (NSMutableArray *apps in groups.allValues) {
+                  [apps sortUsingComparator:^NSComparisonResult(LSApplicationProxy *a, LSApplicationProxy *b) {
+                      return [a.localizedName localizedCaseInsensitiveCompare:b.localizedName];
+                  }];
+              }
+              self.groups = groups;
+              self.names = [groups.allKeys sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
+          }
+          - (void)close { if (self.onClose) self.onClose(); }
+          - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return self.names.count; }
+          - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
+              return [self.groups[self.names[s]] count];
+          }
+          - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return self.names[s]; }
+          - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)p {
+              UITableViewCell *cell = [t dequeueReusableCellWithIdentifier:@"app"];
+              if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"app"];
+              LSApplicationProxy *app = self.groups[self.names[p.section]][p.row];
+              cell.textLabel.text = app.localizedName;
+              cell.imageView.image = [UIImage _applicationIconImageForBundleIdentifier:app.applicationIdentifier
+                  format:0 scale:[UIScreen mainScreen].scale];
+              return cell;
+          }
+          - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)p {
+              LSApplicationProxy *app = self.groups[self.names[p.section]][p.row];
+              [self close];
+              [[NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace]
+                  openApplicationWithBundleID:app.applicationIdentifier];
+          }
+          @end
+
+          @interface ALWindow : UIWindow
+          @end
+          @implementation ALWindow
+          - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+              UIView *v = [super hitTest:point withEvent:event];
+              return (v == self || v == self.rootViewController.view) ? nil : v;
+          }
+          @end
+
+          @interface ALRoot : UIViewController
+          @end
+          @implementation ALRoot
+          - (void)viewDidLoad {
+              [super viewDidLoad];
+              UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+              b.frame = CGRectMake(12, self.view.bounds.size.height / 2, 52, 52);
+              b.autoresizingMask = UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
+              b.backgroundColor = [UIColor colorWithWhite:0 alpha:0.5];
+              b.tintColor = [UIColor whiteColor];
+              b.layer.cornerRadius = 26;
+              [b setTitle:@"AL" forState:UIControlStateNormal];
+              [b addTarget:self action:@selector(open) forControlEvents:UIControlEventTouchUpInside];
+              [self.view addSubview:b];
+          }
+          - (void)open {
+              if ([[NSClassFromString(@"SBLockScreenManager") sharedInstance] isUILocked]) return;
+              ALList *list = [[ALList alloc] initWithStyle:UITableViewStyleGrouped];
+              __weak ALRoot *weakSelf = self;
+              list.onClose = ^{ [weakSelf dismissViewControllerAnimated:YES completion:nil]; };
+              UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:list];
+              [self presentViewController:nav animated:YES completion:nil];
+          }
+          @end
+
+          static ALWindow *alWindow;
+
+          %hook SpringBoard
+          - (void)applicationDidFinishLaunching:(id)application {
+              %orig;
+              alWindow = [[ALWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+              alWindow.windowLevel = UIWindowLevelStatusBar + 1;
+              alWindow.rootViewController = [ALRoot new];
+              alWindow.hidden = NO;
+          }
+          %end
+          EOF
+
+      - name: Build
+        run: |
+          export THEOS="$HOME/theos"
+          cd tweak
+          gmake package FINALPACKAGE=1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AppLibrary-deb
+          path: tweak/packages/*.deb
