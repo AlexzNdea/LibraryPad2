@@ -36,7 +36,7 @@ jobs:
           cat > control <<'EOF'
           Package: com.example.applibrary
           Name: AppLibrary
-          Version: 0.4.3
+          Version: 0.5.0
           Architecture: iphoneos-arm
           Description: Categorized app list for iOS 12
           Maintainer: me
@@ -181,20 +181,7 @@ jobs:
               self.results.view.hidden = YES;
               [self.view addSubview:self.results.view];
           }
-          - (void)viewWillAppear:(BOOL)animated {
-              [super viewWillAppear:animated];
-              self.view.transform = CGAffineTransformMakeTranslation(self.view.bounds.size.width, 0);
-          }
-          - (void)viewDidAppear:(BOOL)animated {
-              [super viewDidAppear:animated];
-              [UIView animateWithDuration:0.45 delay:0 usingSpringWithDamping:0.9 initialSpringVelocity:0
-                  options:UIViewAnimationOptionAllowUserInteraction animations:^{ self.view.transform = CGAffineTransformIdentity; } completion:nil];
-          }
-          - (void)close {
-              [UIView animateWithDuration:0.25 animations:^{
-                  self.view.transform = CGAffineTransformMakeTranslation(self.view.bounds.size.width, 0);
-              } completion:^(BOOL done) { if (self.onClose) self.onClose(); }];
-          }
+          - (void)close { if (self.onClose) self.onClose(); }
           - (CGAffineTransform)shrunk {
               CGPoint c = CGPointMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds));
               return CGAffineTransformScale(CGAffineTransformMakeTranslation(self.origin.x - c.x, self.origin.y - c.y), 0.15, 0.15);
@@ -332,6 +319,15 @@ jobs:
           @implementation ALRoot
           - (void)viewDidLoad {
               [super viewDidLoad];
+              UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+              b.frame = CGRectMake(12, self.view.bounds.size.height / 2, 52, 52);
+              b.autoresizingMask = UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
+              b.backgroundColor = [UIColor colorWithWhite:0 alpha:0.5];
+              b.tintColor = [UIColor whiteColor];
+              b.layer.cornerRadius = 26;
+              [b setTitle:@"AL" forState:UIControlStateNormal];
+              [b addTarget:self action:@selector(open) forControlEvents:UIControlEventTouchUpInside];
+              [self.view addSubview:b];
               __weak ALRoot *weakSelf = self;
               static int lockToken;
               notify_register_dispatch("com.apple.springboard.lockcomplete", &lockToken, dispatch_get_main_queue(), ^(int t) {
@@ -343,70 +339,13 @@ jobs:
               if ([[NSClassFromString(@"SBLockScreenManager") sharedInstance] isUILocked]) return;
               ALGrid *grid = [ALGrid new];
               __weak ALRoot *weakSelf = self;
-              grid.onClose = ^{ [weakSelf dismissViewControllerAnimated:NO completion:nil]; };
+              grid.onClose = ^{ [weakSelf dismissViewControllerAnimated:YES completion:nil]; };
               grid.modalPresentationStyle = UIModalPresentationOverFullScreen;
-              [self presentViewController:grid animated:NO completion:nil];
+              [self presentViewController:grid animated:YES completion:nil];
           }
           @end
 
           static ALWindow *alWindow;
-
-          %hook SBFolderView
-          - (void)scrollViewDidEndDragging:(UIScrollView *)sv willDecelerate:(BOOL)decelerate {
-              %orig;
-              if (![(id)self isKindOfClass:NSClassFromString(@"SBRootFolderView")]) return;
-              CGFloat last = MAX(0, sv.contentSize.width - sv.bounds.size.width);
-              if (sv.contentOffset.x > last + 60) [(ALRoot *)alWindow.rootViewController open];
-          }
-          %end
-
-          @interface SBFloatingDockView : UIView
-          @end
-
-          static const NSInteger ALTag = 7741;
-
-          %hook SBFloatingDockView
-          - (void)layoutSubviews {
-              %orig;
-              UIButton *b = (UIButton *)[self viewWithTag:ALTag];
-              if (!b) {
-                  b = [UIButton buttonWithType:UIButtonTypeCustom];
-                  b.tag = ALTag;
-                  b.backgroundColor = [UIColor colorWithWhite:1 alpha:0.3];
-                  NSArray *ids = @[@"com.apple.Preferences", @"com.apple.AppStore", @"com.apple.mobilesafari", @"com.apple.mobileslideshow"];
-                  for (int i = 0; i < 4; i++) {
-                      UIImageView *v = [[UIImageView alloc] initWithImage:[UIImage _applicationIconImageForBundleIdentifier:ids[i]
-                          format:2 scale:[UIScreen mainScreen].scale]];
-                      v.tag = i + 1;
-                      [b addSubview:v];
-                  }
-                  [b addTarget:self action:@selector(al_open) forControlEvents:UIControlEventTouchUpInside];
-                  [self addSubview:b];
-              }
-              UIView *platter = nil;
-              for (UIView *v in self.subviews) {
-                  if ([NSStringFromClass([v class]) containsString:@"Platter"]) platter = v;
-              }
-              CGRect p = platter ? platter.frame : self.bounds;
-              CGFloat side = MIN(60, p.size.height * 0.7);
-              CGFloat x = MIN(CGRectGetMaxX(p) + 8, self.bounds.size.width - side - 4);
-              b.frame = CGRectMake(x, CGRectGetMidY(p) - side / 2, side, side);
-              b.layer.cornerRadius = side * 0.22;
-              for (int i = 0; i < 4; i++) {
-                  [b viewWithTag:i + 1].frame = CGRectMake(side * (0.1 + (i % 2) * 0.43), side * (0.1 + (i / 2) * 0.43), side * 0.37, side * 0.37);
-              }
-              [self bringSubviewToFront:b];
-          }
-          - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-              UIView *b = [self viewWithTag:ALTag];
-              if (b && CGRectContainsPoint(b.frame, point)) return b;
-              return %orig;
-          }
-          %new
-          - (void)al_open {
-              [(ALRoot *)alWindow.rootViewController open];
-          }
-          %end
 
           %hook SpringBoard
           - (void)applicationDidFinishLaunching:(id)application {
@@ -438,10 +377,4 @@ jobs:
           dpkg-scanpackages -m debs /dev/null > Packages
           gzip -9kf Packages
           printf '%s\n' 'Origin: LibraryPad' 'Label: LibraryPad' 'Suite: stable' 'Codename: ios' 'Architectures: iphoneos-arm' 'Components: main' 'Description: My tweaks' > Release
-          touch .nojekyll
-
-      - name: Publish
-        uses: peaceiris/actions-gh-pages@v4
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: repo
+    
