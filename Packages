@@ -5,10 +5,10 @@ Maintainer: me
 Installed-Size: 76
 Depends: mobilesubstrate, firmware (>= 12.0)
 Filename: debs/com.example.applibrary_0.6.2_iphoneos-arm.deb
-Size: 15572
-MD5sum: 6af747ada69ea28ec252172a55c89f50
-SHA1: 110320916843857929737d9031773c83bc833751
-SHA256: ba013743820a03521c0da506fe02138ec85822f6d5ead508c33c16e356ffd069
+Size: 15586
+MD5sum: 7b4808f8aa32f42252ae76f4ec93e507
+SHA1: 723b6ceba6546222aa928c3853ba4bf7e710c30b
+SHA256: 1a4ee49fa5d7ba04cf02710a787975f65f165fada3e0dc30023aa282dc28cec4
 Section: Tweaks
 Description: Categorized app list for iOS 12
 Author: me
