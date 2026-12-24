@@ -36,7 +36,7 @@ jobs:
           cat > control <<'EOF'
           Package: com.example.applibrary
           Name: AppLibrary
-          Version: 0.5.0
+          Version: 0.5.1
           Architecture: iphoneos-arm
           Description: Categorized app list for iOS 12
           Maintainer: me
@@ -182,14 +182,9 @@ jobs:
               [self.view addSubview:self.results.view];
           }
           - (void)close { if (self.onClose) self.onClose(); }
-          - (CGAffineTransform)shrunk {
-              CGPoint c = CGPointMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds));
-              return CGAffineTransformScale(CGAffineTransformMakeTranslation(self.origin.x - c.x, self.origin.y - c.y), 0.15, 0.15);
-          }
           - (void)closeFolder {
               UIView *f = self.folder;
-              [UIView animateWithDuration:0.25 animations:^{
-                  f.transform = [self shrunk];
+              [UIView animateWithDuration:0.2 animations:^{
                   f.alpha = 0;
                   self.grid.alpha = 1;
               } completion:^(BOOL done) { [f removeFromSuperview]; }];
@@ -294,10 +289,8 @@ jobs:
               f.contentSize = CGSizeMake(w, MAX(h, 180 + ((apps.count + cols - 1) / cols) * 120));
               self.folder = f;
               [self.view addSubview:f];
-              f.transform = [self shrunk];
               f.alpha = 0;
-              [UIView animateWithDuration:0.4 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:0 options:0 animations:^{
-                  f.transform = CGAffineTransformIdentity;
+              [UIView animateWithDuration:0.2 animations:^{
                   f.alpha = 1;
                   self.grid.alpha = 0;
               } completion:nil];
@@ -341,6 +334,7 @@ jobs:
               __weak ALRoot *weakSelf = self;
               grid.onClose = ^{ [weakSelf dismissViewControllerAnimated:YES completion:nil]; };
               grid.modalPresentationStyle = UIModalPresentationOverFullScreen;
+              grid.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
               [self presentViewController:grid animated:YES completion:nil];
           }
           @end
@@ -377,4 +371,10 @@ jobs:
           dpkg-scanpackages -m debs /dev/null > Packages
           gzip -9kf Packages
           printf '%s\n' 'Origin: LibraryPad' 'Label: LibraryPad' 'Suite: stable' 'Codename: ios' 'Architectures: iphoneos-arm' 'Components: main' 'Description: My tweaks' > Release
-    
+          touch .nojekyll
+
+      - name: Publish
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: repo
