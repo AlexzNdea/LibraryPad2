@@ -1,14 +1,14 @@
 Package: com.example.applibrary
-Version: 0.7.0
+Version: 0.6.2
 Architecture: iphoneos-arm
 Maintainer: me
-Installed-Size: 96
+Installed-Size: 76
 Depends: mobilesubstrate, firmware (>= 12.0)
-Filename: debs/com.example.applibrary_0.7.0_iphoneos-arm.deb
-Size: 16682
-MD5sum: d5550da23da9b050d2ddd03d64b9b82f
-SHA1: 1dec3a55becb26219333255b6319ed150ac6efd3
-SHA256: 4a5ec9f5862ccc97d9296bb3d099446b4c1c27c0f9172b2a434f37fde9c6238f
+Filename: debs/com.example.applibrary_0.6.2_iphoneos-arm.deb
+Size: 15572
+MD5sum: cb2f5dc98b367948cf8108d6661f5430
+SHA1: 8737f27a8790d15999f609e1393d1869b33787b3
+SHA256: b57d343e62c5ba68e4b140bd4f7efe18ec5d75a704468043ec31aa587205c8cc
 Section: Tweaks
 Description: Categorized app list for iOS 12
 Author: me
