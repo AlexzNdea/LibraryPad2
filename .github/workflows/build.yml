@@ -36,7 +36,7 @@ jobs:
           cat > control <<'EOF'
           Package: com.example.applibrary
           Name: AppLibrary
-          Version: 0.5.1
+          Version: 0.6.0
           Architecture: iphoneos-arm
           Description: Categorized app list for iOS 12
           Maintainer: me
@@ -73,6 +73,9 @@ jobs:
           + (UIImage *)_applicationIconImageForBundleIdentifier:(NSString *)b format:(int)f scale:(CGFloat)s;
           @end
 
+          @interface UIBlurEffect (Private)
+          + (UIBlurEffect *)effectWithBlurRadius:(double)radius;
+          @end
           static id ALValue(id obj, NSString *key) {
               @try { return [obj valueForKey:key]; }
               @catch (NSException *e) { return nil; }
@@ -124,11 +127,12 @@ jobs:
           - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)p { self.onPick(self.apps[p.row]); }
           @end
 
-          @interface ALGrid : UIViewController <UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UISearchBarDelegate>
+          @interface ALGrid : UIViewController <UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UITextFieldDelegate>
           @property (nonatomic, strong) NSMutableDictionary *groups;
           @property (nonatomic, strong) NSArray *names;
           @property (nonatomic, strong) UICollectionView *grid;
           @property (nonatomic, strong) ALList *results;
+          @property (nonatomic, strong) UITextField *field;
           @property (nonatomic, strong) UIView *folder;
           @property (nonatomic) CGPoint origin;
           @property (nonatomic, copy) void (^onClose)(void);
@@ -136,7 +140,10 @@ jobs:
           @implementation ALGrid
           - (void)viewDidLoad {
               [super viewDidLoad];
-              UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleDark]];
+              UIBlurEffect *effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleDark];
+              if ([UIBlurEffect respondsToSelector:@selector(effectWithBlurRadius:)]) effect = [UIBlurEffect effectWithBlurRadius:30];
+              UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:effect];
+              blur.contentView.backgroundColor = [UIColor colorWithWhite:0 alpha:0.35];
               blur.frame = self.view.bounds;
               blur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
               [self.view addSubview:blur];
@@ -162,13 +169,23 @@ jobs:
               [done setTitle:@"Done" forState:UIControlStateNormal];
               [done addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
               [self.view addSubview:done];
-              UISearchBar *bar = [[UISearchBar alloc] initWithFrame:CGRectMake((self.view.bounds.size.width - 340) / 2, 30, 340, 44)];
-              bar.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin;
-              bar.searchBarStyle = UISearchBarStyleMinimal;
-              bar.barStyle = UIBarStyleBlack;
-              bar.placeholder = @"App Library";
+              UITextField *bar = [UITextField new];
+              bar.backgroundColor = [UIColor colorWithWhite:0.1 alpha:0.6];
+              bar.layer.cornerRadius = 14;
+              bar.textColor = [UIColor whiteColor];
+              bar.textAlignment = NSTextAlignmentCenter;
+              bar.keyboardAppearance = UIKeyboardAppearanceDark;
+              bar.clearButtonMode = UITextFieldViewModeAlways;
+              bar.returnKeyType = UIReturnKeyDone;
+              bar.attributedPlaceholder = [[NSAttributedString alloc] initWithString:@"\u2315  App Library"
+                  attributes:@{NSForegroundColorAttributeName: [UIColor colorWithWhite:1 alpha:0.5]}];
               bar.delegate = self;
+              [bar addTarget:self action:@selector(searchChanged:) forControlEvents:UIControlEventEditingChanged];
+              self.field = bar;
               [self.view addSubview:bar];
+              UISwipeGestureRecognizer *swipe = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(close)];
+              swipe.direction = UISwipeGestureRecognizerDirectionRight;
+              [self.view addGestureRecognizer:swipe];
               self.results = [ALList new];
               __weak ALGrid *weakSelf = self;
               self.results.onPick = ^(LSApplicationProxy *app) { [weakSelf close]; ALOpen(app); };
@@ -189,7 +206,8 @@ jobs:
                   self.grid.alpha = 1;
               } completion:^(BOOL done) { [f removeFromSuperview]; }];
           }
-          - (void)searchBar:(UISearchBar *)bar textDidChange:(NSString *)text {
+          - (void)searchChanged:(UITextField *)bar {
+              NSString *text = bar.text;
               NSMutableArray *found = [NSMutableArray array];
               for (NSArray *apps in self.groups.allValues) {
                   for (LSApplicationProxy *app in apps) {
@@ -201,14 +219,26 @@ jobs:
               self.results.view.hidden = text.length == 0;
               self.grid.hidden = text.length > 0;
           }
-          - (void)viewWillLayoutSubviews { [super viewWillLayoutSubviews]; [self.grid.collectionViewLayout invalidateLayout]; }
-          - (CGFloat)side { return floor(MIN(150, self.view.bounds.size.width / 5.5)); }
+          - (BOOL)textFieldShouldReturn:(UITextField *)bar { return [bar resignFirstResponder]; }
+          - (void)viewWillLayoutSubviews {
+              [super viewWillLayoutSubviews];
+              CGSize z = self.view.bounds.size;
+              self.field.frame = CGRectMake((z.width - 340) / 2, z.height > z.width ? 110 : 45, 340, 48);
+              [self.grid.collectionViewLayout invalidateLayout];
+              CGFloat top = CGRectGetMaxY(self.field.frame) + 10;
+              self.results.view.frame = CGRectMake(0, top, z.width, z.height - top);
+          }
+          - (CGFloat)side { return floor(MIN(self.view.bounds.size.width, self.view.bounds.size.height) * 0.175); }
+          - (CGFloat)gap { return floor([self side] * 0.24); }
+          - (CGFloat)collectionView:(UICollectionView *)c layout:(UICollectionViewLayout *)l minimumInteritemSpacingForSectionAtIndex:(NSInteger)s { return [self gap]; }
+          - (CGFloat)collectionView:(UICollectionView *)c layout:(UICollectionViewLayout *)l minimumLineSpacingForSectionAtIndex:(NSInteger)s { return [self gap]; }
           - (CGSize)collectionView:(UICollectionView *)c layout:(UICollectionViewLayout *)l sizeForItemAtIndexPath:(NSIndexPath *)p {
               return CGSizeMake([self side], [self side] + 28);
           }
           - (UIEdgeInsets)collectionView:(UICollectionView *)c layout:(UICollectionViewLayout *)l insetForSectionAtIndex:(NSInteger)s {
-              CGFloat gap = floor((self.view.bounds.size.width - 4 * [self side]) / 5) - 1;
-              return UIEdgeInsetsMake(100, gap, 40, gap);
+              CGSize z = self.view.bounds.size;
+              CGFloat edge = floor((z.width - 4 * [self side] - 3 * [self gap]) / 2) - 1;
+              return UIEdgeInsetsMake(z.height > z.width ? 200 : 125, edge, 40, edge);
           }
           - (NSInteger)collectionView:(UICollectionView *)c numberOfItemsInSection:(NSInteger)s { return self.names.count; }
           - (UIButton *)iconFor:(LSApplicationProxy *)app frame:(CGRect)f {
@@ -329,52 +359,4 @@ jobs:
           }
           - (void)open {
               if (self.presentedViewController) return;
-              if ([[NSClassFromString(@"SBLockScreenManager") sharedInstance] isUILocked]) return;
-              ALGrid *grid = [ALGrid new];
-              __weak ALRoot *weakSelf = self;
-              grid.onClose = ^{ [weakSelf dismissViewControllerAnimated:YES completion:nil]; };
-              grid.modalPresentationStyle = UIModalPresentationOverFullScreen;
-              grid.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
-              [self presentViewController:grid animated:YES completion:nil];
-          }
-          @end
-
-          static ALWindow *alWindow;
-
-          %hook SpringBoard
-          - (void)applicationDidFinishLaunching:(id)application {
-              %orig;
-              alWindow = [[ALWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
-              alWindow.windowLevel = UIWindowLevelStatusBar + 1;
-              alWindow.rootViewController = [ALRoot new];
-              alWindow.hidden = NO;
-          }
-          %end
-          EOF
-
-      - name: Build
-        run: |
-          export THEOS="$HOME/theos"
-          cd tweak
-          gmake package FINALPACKAGE=1
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: AppLibrary-deb
-          path: tweak/packages/*.deb
-
-      - name: Make Sileo repo
-        run: |
-          mkdir -p repo/debs
-          cp tweak/packages/*.deb repo/debs/
-          cd repo
-          dpkg-scanpackages -m debs /dev/null > Packages
-          gzip -9kf Packages
-          printf '%s\n' 'Origin: LibraryPad' 'Label: LibraryPad' 'Suite: stable' 'Codename: ios' 'Architectures: iphoneos-arm' 'Components: main' 'Description: My tweaks' > Release
-          touch .nojekyll
-
-      - name: Publish
-        uses: peaceiris/actions-gh-pages@v4
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: repo
+         
